@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6 # version lue dans packageManager
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: bash scripts/smoke-test.sh
+
+  # PR Dependabot : merge auto dans main (=> déploiement Coolify) si build + smoke test OK,
+  # puis report du même commit sur dev pour qu'une future release ne l'écrase pas.
+  dependabot-merge:
+    needs: build
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          fetch-depth: 0
+      - run: gh pr merge "$PR_URL" --squash
+      - name: Report sur dev
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git cherry-pick "$(gh pr view "$PR_URL" --json mergeCommit -q .mergeCommit.oid)" \
+            || { git cherry-pick --abort; echo "::error::Conflit en reportant le correctif sur dev : à faire à la main"; exit 1; }
+          # plusieurs PR Dependabot peuvent finir en même temps : on rebase et on réessaie
+          for _ in 1 2 3; do git push origin HEAD:dev && exit 0; git pull --rebase origin dev; done
+          exit 1
