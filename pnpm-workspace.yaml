@@ -3,3 +3,5 @@ allowBuilds:
   '@prisma/engines': false
   core-js: false
   prisma: false
+overrides:
+  postcss@<=8.5.22: ^8.5.23

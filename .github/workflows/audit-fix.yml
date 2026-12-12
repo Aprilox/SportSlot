@@ -1,0 +1,47 @@
+name: Auto-fix vulnérabilités
+
+# Chaque jour : force les versions corrigées des dépendances vulnérables (surtout les transitives
+# que Dependabot ne sait pas monter seul) puis commit + push sur main (=> déploiement) et dev,
+# uniquement si le build et le smoke test passent.
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  audit-fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm audit --fix # ajoute des overrides dans pnpm-workspace.yaml
+      - id: diff
+        run: git diff --quiet || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.diff.outputs.changed
+        run: pnpm install --no-frozen-lockfile
+      - if: steps.diff.outputs.changed
+        run: pnpm build
+      - if: steps.diff.outputs.changed
+        run: bash scripts/smoke-test.sh
+      - if: steps.diff.outputs.changed
+        name: Commit + push sur main puis dev
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "fix(deps): correctifs de sécurité automatiques (pnpm audit --fix)"
+          sha="$(git rev-parse HEAD)"
+          git push origin HEAD:main
+          git checkout -B dev origin/dev
+          git cherry-pick "$sha" \
+            || { git cherry-pick --abort; echo "::error::Conflit en reportant le correctif sur dev : à faire à la main"; exit 1; }
+          git push origin HEAD:dev

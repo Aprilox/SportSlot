@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import nodemailer from 'nodemailer'
+import nodemailer, { type SendMailOptions } from 'nodemailer'
 
 interface EmailRequest {
   to: string
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     })
 
     // Préparer les pièces jointes (logo embarqué avec CID)
-    const attachments: nodemailer.SendMailOptions['attachments'] = []
+    const attachments: SendMailOptions['attachments'] = []
     
     if (logoBase64 && logoBase64.startsWith('data:image/')) {
       // Extraire le type MIME et les données base64
